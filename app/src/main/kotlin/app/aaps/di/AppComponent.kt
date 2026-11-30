@@ -38,6 +38,7 @@ import javax.inject.Singleton
 
         // Gradle modules
         ApsModule::class,
+        app.aaps.plugins.automation.di.AutomationModule::class,
         ConfigurationModule::class,
         CoreModule::class,
         DatabaseModule::class,
