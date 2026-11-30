@@ -67,5 +67,12 @@ data class OapsProfileAutoIsf(
     // autoISF: suppress phantom UAM dosing on an announced meal by capping UAM carb-impact
     // to the surplus above what the announced carbs can plausibly absorb. Opt-in.
     var uamAnnouncedCeilingEnabled: Boolean = false,
-    var uamAnnouncedAbsorptionRate: Int = 80 // g/h; max assumed absorption of announced carbs
+    var uamAnnouncedAbsorptionRate: Int = 80, // g/h; max assumed absorption of announced carbs
+    // autoISF: CamAPS-style overshoot governor. Caps correction-above-basal (SMB + high-temp) by the
+    // honest IOB mass-balance projection (BG - IOB*ISF) and a deceleration gate, so post-meal insulin
+    // can't stack past what on-board insulin already carries to target. The low-IOB carve-out skips the
+    // IOB gate when little insulin is aboard, so a genuine low-IOB rise (dawn) still doses. Opt-in.
+    var overshootGovernorEnabled: Boolean = false,
+    var overshootGovernorMarginMmol: Double = 2.0, // mmol below target at which correction fully withdraws
+    var overshootGovernorLowIobU: Double = 2.0     // U: below this IOB, the IOB gate is skipped (protect rises)
 )
