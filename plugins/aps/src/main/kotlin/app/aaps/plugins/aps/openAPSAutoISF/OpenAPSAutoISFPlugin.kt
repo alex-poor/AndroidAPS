@@ -146,6 +146,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     val uamAnnouncedCeilingEnabled; get() = preferences.get(BooleanKey.ApsUamAnnouncedCeilingEnabled)
     val uamAnnouncedAbsorptionRate; get() = preferences.get(IntKey.ApsUamAnnouncedAbsorptionRate)
     val overshootGovernorEnabled; get() = preferences.get(BooleanKey.ApsOvershootGovernorEnabled)
+    val overnightSmbOffEnabled; get() = preferences.get(BooleanKey.ApsOvernightSmbOffEnabled)
+    val overnightSmbOffStartMin; get() = preferences.get(IntKey.ApsOvernightSmbOffStartMin)
+    val overnightSmbOffEndMin; get() = preferences.get(IntKey.ApsOvernightSmbOffEndMin)
     private val exerciseMode; get() = SMBDefaults.exercise_mode
     private val highTemptargetRaisesSensitivity; get() = preferences.get(BooleanKey.ApsAutoIsfHighTtRaisesSens)
     val normalTarget = Constants.NORMAL_TARGET_MGDL
@@ -394,7 +397,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             profile_percentage = profile_percentage,
             uamAnnouncedCeilingEnabled = uamAnnouncedCeilingEnabled,
             uamAnnouncedAbsorptionRate = uamAnnouncedAbsorptionRate,
-            overshootGovernorEnabled = overshootGovernorEnabled
+            overshootGovernorEnabled = overshootGovernorEnabled,
+            overnightSmbOffEnabled = overnightSmbOffEnabled,
+            overnightSmbOffStartMin = overnightSmbOffStartMin,
+            overnightSmbOffEndMin = overnightSmbOffEndMin
         )
         //done calculate exercise ratio
         var exerciseRatio = 1.0
@@ -974,6 +980,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsMaxSmbFrequency, title = R.string.smb_interval_summary))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsMaxMinutesOfBasalToLimitSmb, title = R.string.smb_max_minutes_summary))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsUamMaxMinutesOfBasalToLimitSmb, dialogMessage = R.string.uam_smb_max_minutes, title = R.string.uam_smb_max_minutes_summary))
+            addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ApsOvershootGovernorEnabled, summary = R.string.overshoot_governor_summary, title = R.string.overshoot_governor_title))
+            addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ApsOvernightSmbOffEnabled, summary = R.string.overnight_smb_off_summary, title = R.string.overnight_smb_off_title))
+            addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsOvernightSmbOffStartMin, dialogMessage = R.string.overnight_smb_off_start_summary, title = R.string.overnight_smb_off_start_title))
+            addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsOvernightSmbOffEndMin, dialogMessage = R.string.overnight_smb_off_end_summary, title = R.string.overnight_smb_off_end_title))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsCarbsRequestThreshold, dialogMessage = R.string.carbs_req_threshold_summary, title = R.string.carbs_req_threshold))
             addPreference(preferenceManager.createPreferenceScreen(context).apply {
                 key = "absorption_smb_advanced"

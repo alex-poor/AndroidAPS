@@ -330,6 +330,22 @@ class DetermineBasalAutoISF @Inject constructor(
             )
         }
 
+        // Overnight SMB-suppression window (opt-in). A deterministic time gate evaluated every cycle,
+        // so it cannot miss a firing window the way an automation temp-target rule can. Disables SMB
+        // between start/end minutes-of-day (window may wrap midnight); TBR/basal are unaffected.
+        if (profile.overnightSmbOffEnabled && enableSMB) {
+            val cal = java.util.Calendar.getInstance()
+            cal.timeInMillis = currentTime
+            val minOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            val s = profile.overnightSmbOffStartMin
+            val e = profile.overnightSmbOffEndMin
+            val inWindow = if (s <= e) (minOfDay in s until e) else (minOfDay >= s || minOfDay < e)
+            if (inWindow) {
+                enableSMB = false
+                consoleError.add("SMB disabled: overnight window ${s / 60}:${"%02d".format(s % 60)}-${e / 60}:${"%02d".format(e % 60)}")
+            }
+        }
+
         //calculate BG impact: the amount BG "should" be rising or falling based on insulin activity alone
         val bgi = round((-iob_data.activity * sens * 5), 2)
         // project deviations for 30 minutes

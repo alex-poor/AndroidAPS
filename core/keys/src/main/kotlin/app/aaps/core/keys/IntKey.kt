@@ -64,6 +64,8 @@ enum class IntKey(
     ApsAutoIsfHalfBasalExerciseTarget("half_basal_exercise_target", 160, 120, 200, defaultedBySM = true),
     ApsAutoIsfIobThPercent("iob_threshold_percent", 100, 10, 100, defaultedBySM = true),
     ApsUamAnnouncedAbsorptionRate("uam_announced_absorption_rate", 80, 20, 200, defaultedBySM = true),
+    ApsOvernightSmbOffStartMin("overnight_smb_off_start_min", 1350, 0, 1439, defaultedBySM = true, dependency = BooleanKey.ApsOvernightSmbOffEnabled),
+    ApsOvernightSmbOffEndMin("overnight_smb_off_end_min", 330, 0, 1439, defaultedBySM = true, dependency = BooleanKey.ApsOvernightSmbOffEnabled),
     ApsDynIsfAdjustmentFactor("DynISFAdjust", 100, 1, 300, dependency = BooleanKey.ApsUseDynamicSensitivity),
     AutosensPeriod("openapsama_autosens_period", 24, 4, 24, calculatedDefaultValue = true),
     MaintenanceLogsAmount("maintenance_logs_amount", 2, 1, 10, defaultedBySM = true),
