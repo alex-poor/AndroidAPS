@@ -145,6 +145,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     val iobThresholdPercent; get() = preferences.get(IntKey.ApsAutoIsfIobThPercent)
     val uamAnnouncedCeilingEnabled; get() = preferences.get(BooleanKey.ApsUamAnnouncedCeilingEnabled)
     val uamAnnouncedAbsorptionRate; get() = preferences.get(IntKey.ApsUamAnnouncedAbsorptionRate)
+    val overshootGovernorEnabled; get() = preferences.get(BooleanKey.ApsOvershootGovernorEnabled)
     private val exerciseMode; get() = SMBDefaults.exercise_mode
     private val highTemptargetRaisesSensitivity; get() = preferences.get(BooleanKey.ApsAutoIsfHighTtRaisesSens)
     val normalTarget = Constants.NORMAL_TARGET_MGDL
@@ -392,7 +393,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             iob_threshold_percent = iobThresholdPercent,
             profile_percentage = profile_percentage,
             uamAnnouncedCeilingEnabled = uamAnnouncedCeilingEnabled,
-            uamAnnouncedAbsorptionRate = uamAnnouncedAbsorptionRate
+            uamAnnouncedAbsorptionRate = uamAnnouncedAbsorptionRate,
+            overshootGovernorEnabled = overshootGovernorEnabled
         )
         //done calculate exercise ratio
         var exerciseRatio = 1.0

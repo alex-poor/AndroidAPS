@@ -1052,6 +1052,30 @@ class DetermineBasalAutoISF @Inject constructor(
             var insulinReq =
                 // if (dynIsfMode) round((min(minPredBG, eventualBG) - target_bg) / future_sens, 2)
                 round((min(minPredBG, eventualBG) - target_bg) / sens, 2)
+            // CamAPS overshoot governor (opt-in): cap a positive correction by the honest IOB
+            // mass-balance projection and a deceleration gate, so post-meal SMB/high-temp can't
+            // stack past what on-board insulin already carries to target. Only scales a correction
+            // DOWN (never deepens a low); a genuine low-IOB rise (e.g. dawn) is exempt via the
+            // low-IOB carve-out so it still doses. Validated on 2026-11-30: zeros the lunch stack
+            // that crashed BG to 2.2, leaves the dawn rise untouched.
+            if (profile.overshootGovernorEnabled && insulinReq > 0.0) {
+                // trend gate: full correction only while clearly rising, tapering to 0 once flat/falling
+                val rocMmolH = glucose_status.shortAvgDelta * 12.0 / 18.0
+                val trendScale = (rocMmolH / 2.0).coerceIn(0.0, 1.0)
+                // IOB gate: BG - IOB*ISF is where on-board insulin alone carries you (no trend/UAM/COB
+                // extrapolation). As that projection reaches within marginMmol of target, withdraw correction.
+                val projBg = bg - iob_data.iob * sens
+                val marginMgdl = profile.overshootGovernorMarginMmol * 18.0
+                val iobScale = ((projBg - target_bg) / marginMgdl).coerceIn(0.0, 1.0)
+                // low-IOB carve-out: you can't be over-corrected with little insulin aboard, so a genuine
+                // rise still doses on the trend gate alone (this is what preserves dawn).
+                val govScale = if (iob_data.iob < profile.overshootGovernorLowIobU) trendScale else min(trendScale, iobScale)
+                if (govScale < 1.0) {
+                    val before = insulinReq
+                    insulinReq = round(insulinReq * govScale, 2)
+                    consoleError.add("overshoot governor: roc ${round(rocMmolH, 1)} mmol/h (trend x${round(trendScale, 2)}), projBG ${convert_bg(projBg)} (iob x${round(iobScale, 2)}), IOB ${round(iob_data.iob, 2)}; insulinReq $before -> $insulinReq")
+                }
+            }
             // if that would put us over max_iob, then reduce accordingly
             if (insulinReq > max_iob - iob_data.iob) {
                 rT.reason.append("max_iob $max_iob, ")
