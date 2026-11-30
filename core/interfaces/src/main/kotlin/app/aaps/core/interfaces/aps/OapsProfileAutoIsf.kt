@@ -74,5 +74,11 @@ data class OapsProfileAutoIsf(
     // IOB gate when little insulin is aboard, so a genuine low-IOB rise (dawn) still doses. Opt-in.
     var overshootGovernorEnabled: Boolean = false,
     var overshootGovernorMarginMmol: Double = 2.0, // mmol below target at which correction fully withdraws
-    var overshootGovernorLowIobU: Double = 2.0     // U: below this IOB, the IOB gate is skipped (protect rises)
+    var overshootGovernorLowIobU: Double = 2.0,    // U: below this IOB, the IOB gate is skipped (protect rises)
+    // autoISF: deterministic overnight SMB-suppression window. Disables SMB between start and end
+    // minutes-of-day (may wrap midnight); TBR/basal keep running. Checked every loop cycle, so unlike
+    // an automation temp-target rule it cannot miss a firing window. Opt-in.
+    var overnightSmbOffEnabled: Boolean = false,
+    var overnightSmbOffStartMin: Int = 1350, // 22:30
+    var overnightSmbOffEndMin: Int = 330     // 05:30
 )

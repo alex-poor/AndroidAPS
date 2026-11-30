@@ -76,6 +76,7 @@ enum class BooleanKey(
     ApsUseAutoIsfWeights("openapsama_enable_autoISF", false, defaultedBySM = true),
     ApsUamAnnouncedCeilingEnabled("uam_announced_ceiling_enabled", false, defaultedBySM = true),
     ApsOvershootGovernorEnabled("overshoot_governor_enabled", false, defaultedBySM = true),
+    ApsOvernightSmbOffEnabled("overnight_smb_off_enabled", false, defaultedBySM = true),
     ApsAutoIsfSmbOnEvenTarget("Enable alternative activation of SMB always", false, defaultedBySM = true),   // profile target
 
     MaintenanceEnableFabric("enable_fabric2", true, defaultedBySM = true, hideParentScreenIfHidden = true),
