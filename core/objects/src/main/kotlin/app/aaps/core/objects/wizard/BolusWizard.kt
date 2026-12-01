@@ -413,7 +413,14 @@ class BolusWizard @Inject constructor(
      * genuine decision, not a confirm) is still offered. Legacy/quick-wizard callers leave it false.
      */
     fun confirmAndExecute(ctx: Context, quickWizardEntry: QuickWizardEntry? = null, skipConfirmation: Boolean = false) {
-        if (calculatedTotalInsulin > 0.0 || carbs > 0.0) {
+        // A Quick Wizard meal can be eCarbs-only (carbs2>0, useEcarbs=YES) with zero bolus/primary-carbs:
+        // a COB-only "meal announced" button that keeps mealCOB alive over the learned absorption window
+        // without delivering any insulin. The scheduler at executeCommon runs regardless of insulin/carbs,
+        // so the only thing to relax is this entry guard.
+        val hasQuickWizardECarbs = quickWizardEntry != null &&
+            JsonHelper.safeGetInt(quickWizardEntry.storage, "useEcarbs", QuickWizardEntry.NO) == QuickWizardEntry.YES &&
+            JsonHelper.safeGetInt(quickWizardEntry.storage, "carbs2", 0) > 0
+        if (calculatedTotalInsulin > 0.0 || carbs > 0.0 || hasQuickWizardECarbs) {
             if (accepted) {
                 aapsLogger.debug(LTag.UI, "guarding: already accepted")
                 return
