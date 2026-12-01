@@ -980,6 +980,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsMaxSmbFrequency, title = R.string.smb_interval_summary))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsMaxMinutesOfBasalToLimitSmb, title = R.string.smb_max_minutes_summary))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsUamMaxMinutesOfBasalToLimitSmb, dialogMessage = R.string.uam_smb_max_minutes, title = R.string.uam_smb_max_minutes_summary))
+            addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ApsAutoIsfTrendSmoothing, summary = R.string.autoisf_trend_smoothing_summary, title = R.string.autoisf_trend_smoothing_title))
             addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ApsOvershootGovernorEnabled, summary = R.string.overshoot_governor_summary, title = R.string.overshoot_governor_title))
             addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ApsOvernightSmbOffEnabled, summary = R.string.overnight_smb_off_summary, title = R.string.overnight_smb_off_title))
             addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ApsOvernightSmbOffStartMin, dialogMessage = R.string.overnight_smb_off_start_summary, title = R.string.overnight_smb_off_start_title))

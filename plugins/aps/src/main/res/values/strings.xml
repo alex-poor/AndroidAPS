@@ -81,6 +81,8 @@
     <string name="smb_max_minutes_summary">Max minutes of basal to limit SMB to</string>
     <string name="uam_smb_max_minutes">UAM SMB max minutes</string>
     <string name="uam_smb_max_minutes_summary">Max minutes of basal to limit SMB to for UAM</string>
+    <string name="autoisf_trend_smoothing_title">Trend smoothing (anti-noise)</string>
+    <string name="autoisf_trend_smoothing_summary">Below target, use min(raw, least-squares slope) for delta so a noisy 1-min CGM blip can\'t inflate eventualBG into a phantom SMB. Only ever withholds, never adds; at/above target the raw trend drives dosing at full responsiveness.</string>
     <string name="overshoot_governor_title">Overshoot governor</string>
     <string name="overshoot_governor_summary">Cap post-meal SMB/high-temp by on-board IOB and trend, so correction can\'t stack past what insulin already carries to target. Low-IOB rises (dawn) still dose.</string>
     <string name="overnight_smb_off_title">Overnight SMB off</string>

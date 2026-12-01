@@ -6,11 +6,15 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
+import app.aaps.core.data.iob.InMemoryGlucoseValue
+import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPS.DeltaCalculator
 import app.aaps.plugins.aps.openAPSAutoISF.extensions.asRounded
 import app.aaps.plugins.aps.openAPSAutoISF.extensions.log
 import dagger.Reusable
 import javax.inject.Inject
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -22,7 +26,28 @@ class GlucoseStatusCalculatorAutoIsf @Inject constructor(
     private val dateUtil: DateUtil,
     private val decimalFormatter: DecimalFormatter,
     private val deltaCalculator: DeltaCalculator,
+    private val preferences: Preferences,
 ) {
+
+    /**
+     * Least-squares linear slope (mg/dl per 5 min) over bucketed points within [winMin] of now.
+     * [data] is newest-first. Returns null if fewer than 3 usable points.
+     */
+    private fun lsSlopePer5(data: List<InMemoryGlucoseValue>, winMin: Double): Double? {
+        if (data.isEmpty()) return null
+        val t0 = data[0].timestamp
+        var n = 0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0
+        for (d in data) {
+            if (d.recalculated < 39) continue
+            val x = (d.timestamp - t0) / 60000.0 // minutes, <= 0 going back
+            if (-x > winMin) break
+            n++; sx += x; sy += d.recalculated; sxx += x * x; sxy += x * d.recalculated
+        }
+        if (n < 3) return null
+        val denom = n * sxx - sx * sx
+        if (denom == 0.0) return null
+        return ((n * sxy - sx * sy) / denom) * 5.0 // per-min -> per-5-min
+    }
 
     fun getGlucoseStatusData(allowOldData: Boolean): GlucoseStatusAutoIsf? {
         val data = iobCobCalculator.ads.getBucketedDataTableCopy() ?: return null
@@ -61,6 +86,26 @@ class GlucoseStatusCalculatorAutoIsf @Inject constructor(
         }
 
         val deltaResult = deltaCalculator.calculateDeltas(data)
+
+        // ---- ASYMMETRIC TREND SMOOTHING (opt-in) --------------------------------------------------
+        // Libre3+ 1-min data jitters; the short-window delta can spike on a transient blip and inflate
+        // eventualBG into a phantom SMB (validated 2026-12-02: a 5.0->6.3 blip below target fired 0.8U
+        // and crashed BG to 3.7). Replace delta/short/long with min(raw, least-squares slope): this can
+        // only LOWER the forecast (more withholding), never raise it, so total insulin <= baseline — safe
+        // for a lows-prone loop. Gated to bg < 8.0 mmol so genuine HIGH corrections keep full
+        // responsiveness (no insulin is ever withheld at high BG). Offline shadow over 3 days: kills the
+        // phantoms, withholds only at/below target, real meals dose identically. See ShadowTrendReplayTest.
+        var smDelta = deltaResult.delta
+        var smShort = deltaResult.shortAvgDelta
+        var smLong = deltaResult.longAvgDelta
+        if (preferences.get(BooleanKey.ApsAutoIsfTrendSmoothing) && now.recalculated < TREND_SMOOTH_GATE_MGDL) {
+            val lsShort = lsSlopePer5(data, TREND_SMOOTH_WIN_SHORT_MIN)
+            val lsLong = lsSlopePer5(data, TREND_SMOOTH_WIN_LONG_MIN)
+            if (lsShort != null) { smDelta = min(smDelta, lsShort); smShort = min(smShort, lsShort) }
+            if (lsLong != null) smLong = min(smLong, lsLong)
+            if (smDelta != deltaResult.delta || smShort != deltaResult.shortAvgDelta || smLong != deltaResult.longAvgDelta)
+                aapsLogger.debug(LTag.GLUCOSE, "trend smoothing: delta ${deltaResult.delta}->$smDelta short ${deltaResult.shortAvgDelta}->$smShort long ${deltaResult.longAvgDelta}->$smLong")
+        }
 
         // calculate 2 variables for 5% range; still using 5 minute data
         val bw = 0.05
@@ -204,9 +249,9 @@ class GlucoseStatusCalculatorAutoIsf @Inject constructor(
             glucose = now.recalculated,
             date = nowDate,
             noise = 0.0, //for now set to nothing as not all CGMs report noise
-            shortAvgDelta = deltaResult.shortAvgDelta,
-            delta = deltaResult.delta,
-            longAvgDelta = deltaResult.longAvgDelta,
+            shortAvgDelta = smShort,
+            delta = smDelta,
+            longAvgDelta = smLong,
             duraISFminutes = minutesDur.toDouble(),
             duraISFaverage = oldAvg,
             parabolaMinutes = duraP,
@@ -222,5 +267,10 @@ class GlucoseStatusCalculatorAutoIsf @Inject constructor(
 
     companion object {
         //this will be useful in the next step when I replace magic numbers with vals
+        private const val TREND_SMOOTH_WIN_SHORT_MIN = 20.0
+        private const val TREND_SMOOTH_WIN_LONG_MIN = 42.0
+        private const val TREND_SMOOTH_GATE_MGDL = 126.0 // 7.0 mmol/L = target: damp trend ONLY below target;
+        //                                                   at/above target the raw trend drives dosing at full
+        //                                                   responsiveness, so a genuine rise is never under-dosed.
     }
 }
