@@ -133,10 +133,19 @@ class ShadowTrendReplayTest : TestBaseWithProfile() {
 
         var fidN = 0; var fidErrSum = 0.0; var fidMax = 0.0
         var baseSmb = 0.0; var shadSmb = 0.0; var baseSmbN = 0; var shadSmbN = 0
-        var baseTbrSum = 0.0; var shadTbrSum = 0.0
+        var baseTbrSum = 0.0; var shadTbrSum = 0.0; var capTbrSum = 0.0
+        // cap-boost arm (user's ask: let TBR go as high as the loop computes). Raise max_basal + both
+        // safety multipliers so maxSafeBasal no longer chops the requested rate. Applied WITH smoothing
+        // (live). Safety watch: extra BASAL insulin delivered while bg < 5.0 mmol (90) — must stay ~0.
+        val capMaxBasal = System.getenv("REPLAY_MAXBASAL")?.toDouble() ?: 4.5
+        val capDailyMult = System.getenv("REPLAY_DAILYMULT")?.toDouble() ?: 5.0
+        val capCurMult = System.getenv("REPLAY_CURMULT")?.toDouble() ?: 5.0
+        var baseBasalU = 0.0; var capBasalU = 0.0        // basal insulin (U) = rate * 5/60 per tick
+        var baseBasalLowU = 0.0; var capBasalLowU = 0.0  // of which delivered while bg < 90 mg/dl
         data class Out(val ts: Long, val bg: Double, val dLog: Double, val dShort: Double, val dLong: Double,
                        val sLs: Double, val lLs: Double, val baseEbg: Double, val shadEbg: Double,
-                       val baseRate: Double, val baseSmbU: Double, val shadRate: Double, val shadSmbU: Double, val loggedSmb: Int)
+                       val baseRate: Double, val baseSmbU: Double, val shadRate: Double, val shadSmbU: Double, val loggedSmb: Int,
+                       val capRate: Double, val capSmbU: Double)
         val outs = ArrayList<Out>()
 
         for ((idx, r) in rows.withIndex()) {
@@ -181,11 +190,30 @@ class ShadowTrendReplayTest : TestBaseWithProfile() {
                 auto_isf_consoleError = cE2, auto_isf_consoleLog = cL2
             ).eventualBG ?: 0.0
 
+            // CAP-BOOST arm: smoothed trend + raised caps, so the loop can deliver the TBR it computes.
+            val capProf = r.prof.copy(
+                max_basal = capMaxBasal, max_daily_safety_multiplier = capDailyMult, current_basal_safety_multiplier = capCurMult
+            )
+            val cE3 = mutableListOf<String>(); val cL3 = mutableListOf<String>()
+            val capRt = determine.determine_basal(
+                glucose_status = gsS, currenttemp = r.ct, iob_data_array = r.iob, profile = capProf,
+                autosens_data = r.autosens, meal_data = r.meal, microBolusAllowed = true, currentTime = r.ts,
+                flatBGsDetected = false, autoIsfMode = true, loop_wanted_smb = "fullLoop",
+                profile_percentage = capProf.profile_percentage, smb_ratio = varSmbRatioFullLoop(capProf, gsS.glucose.toInt()),
+                smb_max_range_extension = capProf.smb_max_range_extension, iob_threshold_percent = capProf.iob_threshold_percent,
+                auto_isf_consoleError = cE3, auto_isf_consoleLog = cL3
+            )
+            val capRate = capRt.rate ?: 0.0
+            val capSmbU = smbOf(capRt.reason.toString())
+
             baseSmb += baseSmbU; shadSmb += shadSmbU
             if (baseSmbU > 0) baseSmbN++; if (shadSmbU > 0) shadSmbN++
-            baseTbrSum += baseRate; shadTbrSum += shadRate
+            baseTbrSum += baseRate; shadTbrSum += shadRate; capTbrSum += capRate
+            val bU = baseRate * 5.0 / 60.0; val cU = capRate * 5.0 / 60.0
+            baseBasalU += bU; capBasalU += cU
+            if (r.gs.glucose < 90.0) { baseBasalLowU += bU; capBasalLowU += cU }
             outs.add(Out(r.ts, r.gs.glucose, r.gs.delta, r.gs.shortAvgDelta, r.gs.longAvgDelta, sLs, lLs,
-                baseEbg, shadEbg, baseRate, baseSmbU, shadRate, shadSmbU, r.rSmb))
+                baseEbg, shadEbg, baseRate, baseSmbU, shadRate, shadSmbU, r.rSmb, capRate, capSmbU))
         }
 
         val mg = 18.0
@@ -194,7 +222,11 @@ class ShadowTrendReplayTest : TestBaseWithProfile() {
 
         println("\n===== SHADOW TOTALS over ${rows.size} ticks =====")
         println("SMB units   base ${round(baseSmb * 100) / 100.0}U (${baseSmbN} fires)   shadow ${round(shadSmb * 100) / 100.0}U (${shadSmbN} fires)")
-        println("mean TBR    base ${round(baseTbrSum / rows.size * 100) / 100.0}U/h   shadow ${round(shadTbrSum / rows.size * 100) / 100.0}U/h")
+        println("mean TBR    base ${round(baseTbrSum / rows.size * 100) / 100.0}U/h   shadow ${round(shadTbrSum / rows.size * 100) / 100.0}U/h   cap(${capMaxBasal}/${capDailyMult}x) ${round(capTbrSum / rows.size * 100) / 100.0}U/h")
+
+        println("\n===== CAP-BOOST arm (raise maxSafeBasal so the TBR the loop computes isn't chopped) =====")
+        println("basal insulin delivered  base ${round(baseBasalU * 10) / 10.0}U   cap ${round(capBasalU * 10) / 10.0}U   (+${round((capBasalU - baseBasalU) * 10) / 10.0}U over ${rows.size / 12} h)")
+        println("SAFETY — basal delivered while bg<5.0:  base ${round(baseBasalLowU * 100) / 100.0}U   cap ${round(capBasalLowU * 100) / 100.0}U   (extra ${round((capBasalLowU - baseBasalLowU) * 100) / 100.0}U into lows)")
 
         // Where is insulin withheld? perTick deltaU = (base-shadow) SMB + (base-shadow) TBR*5/60, bucketed by BG.
         // Withholding should concentrate at/below target (protective), NOT at high BG (that would dull meals).
@@ -226,5 +258,13 @@ class ShadowTrendReplayTest : TestBaseWithProfile() {
         }
         printWindow(1796079600000L, 1796092200000L, "REAL LUNCH 12-01 12:00-15:30 (must still dose)")
         printWindow(1796145900000L, 1796148600000L, "THIS MORNING 12-02 06:25-07:10 (the blip -> low)")
+
+        // breakfast-from-a-low 12-02 08:06-09:40: does the raised cap let the loop cover the 35g meal?
+        println("\n===== BREAKFAST-FROM-LOW 12-02 08:06-09:40 (base TBR capped 2.85 vs cap-boost) =====")
+        println(String.format("%-6s %5s | base eBG/rate/smb | cap eBG?/rate/smb", "time", "BG"))
+        for (o in outs.filter { it.ts in 1796151960000L..1796157600000L }.filterIndexed { i, _ -> i % 2 == 0 }) {
+            println(String.format("%-6s %5.1f | %5.1f %5.2f %4.2f | %5.2f %4.2f",
+                hm(o.ts), o.bg / mg, o.baseEbg / mg, o.baseRate, o.baseSmbU, o.capRate, o.capSmbU))
+        }
     }
 }
