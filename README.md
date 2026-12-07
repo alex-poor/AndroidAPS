@@ -32,8 +32,10 @@ Forked from `nightscout/AndroidAPS` at `43cc754` (2026-06-04). Nine workstreams:
 | 8 | **[Rise-lag manual-BG correction](#8-rise-lag-manual-bg-correction)** | A finger-prick on a fast rise becomes ground truth, correcting the lagging sensor into the loop | Built, untested on hardware |
 | 9 | **[CamAPS FX replica](#9-camaps-fx-replica--a-bit-exact-clean-room-controller)** | A clean-room reimplementation of the CamAPS FX controller that reproduces the genuine binary's dose *to the bit* — validated 49/49 on real data | Experimental, runs live |
 
-Plus a number of [smaller changes](#smaller-changes) — Nightscout over a private network, wizard fields
-the redesign had dropped, and pump-driver reliability fixes.
+Plus a set of [modifications to upstream's autoISF controller](#autoisf-modifications) — safety gates this
+fork layers on a stock AAPS algorithm, not a workstream of its own — and a number of
+[smaller changes](#smaller-changes): Nightscout over a private network, wizard fields the redesign had
+dropped, pump-driver reliability fixes, and the removal of upstream's remote kill-switch.
 
 All of it lives on **`main`** — the workstreams are separable as ideas, not as code (the fresh-site
 work is algorithm *and* wizard; the slim build is gradle config *and* workers *and* UI), so a single
@@ -173,6 +175,12 @@ Each of these exists because the failure it prevents happened first:
 - **SMB gates** — fed-state, rising, post-hypo lockout, rolling stack cap, maxIOB/maxBolus ceilings
 - **SITE-GUARD** — a fresh cannula suppresses SMB and stands the divergence detector down; see
   [section 3](#3-infusion-site-handling)
+- **Final safety gate** — applied after every other stage, it only ever *removes* insulin: `maxIOB ≤ 0`
+  (LGS mode, or the BG-quality fallback) caps the temp at neutral basal and drops any SMB, and a non-finite
+  rate or SMB collapses to neutral basal with no SMB rather than slipping past the min/max checks
+- **Neutral fallback on failure** — `invoke()` is wrapped so that any exception or a failed state estimation
+  emits a 30-minute neutral-basal result plus an urgent notification, instead of returning nothing and
+  leaving the previous temp — possibly max basal — running
 
 **Validated in-silico only**, plus replay against recorded logs. Not clinically validated. Note that
 several changes which passed the virtual-patient cohort were later rejected when fitted against real
@@ -243,8 +251,10 @@ The shared confirmation dialog went with them. `OKDialog` no longer builds a Mat
 renders the design system's alert surface — so roughly forty-six call sites across the app moved over
 without being touched. That needed the module dependency between `core:ui` and `core:compose` reversed:
 the design system never actually used `core:ui`, so that edge was dropped and `core:ui` now depends on
-`core:compose`. Password and PIN prompts are deliberately still the old dialog: they carry autofill hints
-and IME actions on the protection path, and a botched conversion there locks you out of your own app.
+`core:compose`. The remaining stragglers have since followed — the config/info dialogs (About, export/import,
+the cloud picker), the password/PIN prompts (the prompt view hosted inside a Compose sheet, so autofill and
+IME are unchanged), and even the toolbar overflow menu now render through the design system rather than a
+stock Material popup.
 
 **Not purely cosmetic, despite the above.** Some inputs that affect dosing changed:
 
@@ -258,6 +268,11 @@ and IME actions on the protection path, and a botched conversion there locks you
 - **Removing a mis-entered treatment** — long-press any History row to select and delete. Records are
   invalidated rather than erased, so the audit trail and Nightscout sync still see them
 - **Fresh-site advisory** — see [section 3](#3-infusion-site-handling)
+- **Hypo-context advisories** — advisory-only lines (never blocking or altering the dose) that surface this
+  user's crash analysis at the decision point: in the wizard, a nudge on low/falling BG or after a recent
+  hypo rescue (dose for carbs only, skip the correction add-back that caused a crash); on Home, a
+  morning-after-overnight-low note and a cap on the alerts card so a burst of notifications cannot push the
+  graph off-screen
 - The second confirmation popup was removed; the hold-to-deliver control is the confirmation
 
 ### What it looks like
@@ -416,6 +431,11 @@ unchanged); LeakCanary; Wear support and fourteen bundled watchfaces; all locale
 `arm64-v8a`. `material-icons-extended` was 19.7 MB of dex to draw 33 icons — the 25 that only exist there
 are vendored into `core/compose` as path data extracted from the library itself, so they render identically.
 
+The **Automation** plugin, which the first slim pass had dropped, is **back** — scheduled rules (e.g. an
+overnight higher-target temp target) are worth keeping — but stripped of the parts a loop phone has no use
+for: the location triggers and service and the SMS action are gone, along with their Play-services /
+place-picker dependencies.
+
 ### Runtime changes
 
 Only two touch behaviour, and neither is on the dosing path:
@@ -429,6 +449,12 @@ Only two touch behaviour, and neither is on the dosing path:
   over the original layout, which was still inflated, still being fed ~120 values per refresh and still
   redrawing its own GraphViews underneath. `overview_fragment.xml` and the sixteen update functions that
   filled it have since been deleted; the fragment inflates a bare `ComposeView`.
+
+Three more trims touch only idle cost, none on the dosing path: `RxDogTag` — which captures a stack trace on
+every Rx `subscribe` — is installed only in debug builds, not in the all-day loop build; the home-screen
+widget's refresh timer and update are skipped when no widget is placed or the screen is off; and
+`IobCobOrefWorker` no longer fires a progress event per 5-minute bucket (~290 per calculation, screen off
+included) now that the progress bar consuming them is gone.
 
 Plus: Nightscout upload/download failures back off and log one stack per distinct error rather than one per
 record, and `deviceStatus` — write-only rows that existed to be uploaded — is kept for 7 days instead of 186.
@@ -511,14 +537,14 @@ with its GPL headers intact; every wire-format decoder, and the NFC activation s
 transcribes formats and logic Juggluco worked out first. Full provenance and a per-debt breakdown are
 in the [module README](libre3/README.md) and [`libre3/src/main/cpp/VENDOR.md`](libre3/src/main/cpp/VENDOR.md).
 
-**Native start — built, pending one live test.** Starting a fresh sensor from AAPS over NFC is now
-implemented end to end: reader-mode NfcV I/O sends the activate command and reads the response, the
-`nfc2` parser turns it into the sensor's MAC / PIN / start time, credentials are written, and the
-existing BLE fresh-pairing mints the kAuth — no Juggluco. It has **not been validated against a
-physical sensor**: a fresh activation is irreversible, so the first real one waits for the next sensor
-change (which also pins the one unconfirmed constant, the account id). Until then the Juggluco import
-path stays as the fallback. This is a **private single-device build** — per-sensor credentials never
-leave the device, and no APK built from it should be distributed.
+**Native start — validated on a fresh sensor.** Starting a fresh sensor from AAPS over NFC is implemented
+end to end and has now been **exercised live on a real sensor change**: reader-mode NfcV I/O sends the
+activate command and reads the response, the `nfc2` parser turns it into the sensor's MAC / PIN / start
+time, credentials are written, and the existing BLE fresh-pairing mints the kAuth — no Juggluco. The one
+constant that could only be pinned by a real activation, the **account id, is now confirmed**. A fresh
+activation is irreversible and this has been through **one** of them (n=1 on this user's hardware), not a
+test matrix. This is a **private single-device build** — per-sensor credentials never leave the device, and
+no APK built from it should be distributed.
 
 ---
 
@@ -654,6 +680,57 @@ field guide's *Deliberate divergences* section.
 
 ---
 
+## autoISF modifications
+
+**`plugins/aps/src/main/kotlin/app/aaps/plugins/aps/openAPSAutoISF/` — modifications to the upstream plugin**
+
+autoISF (OpenAPS-SMB-AutoISF) is **upstream AndroidAPS's own controller**, not this fork's — it is one of the
+stock APS choices. It is called out here only because this fork runs it as a working loop and has layered a set
+of **safety gates and behaviour changes on top of it**, every one driven by crash analysis of this user's own
+recorded data rather than by a simulator. All of them are **opt-in and default to stock behaviour** unless
+noted; the underlying algorithm is upstream's.
+
+The shaping finding is the same one recorded for everything below: on this user's loop, meal lows are not a
+dosing error but **front-loaded SMB delivery** — IOB peaking ~90 min ahead of the carbs. So the modifications
+mostly *withhold* insulin where the stock algorithm over-commits, and never add any:
+
+- **Announced-meal UAM ceiling.** UAM re-reads any rise faster than the entered-carb model predicts as
+  extra "unannounced" carbs and doses for it — so a merely *fast* announced meal gets double-dosed into a
+  post-meal crash, with no stock way to gate it. While a meal is live, UAM carb-impact is capped to the
+  *surplus* over what the announced carbs could still be absorbing; a genuine under-count (a rise faster than
+  that) still drives UAM. The "meal active" test is keyed on the loop's **live `mealCOB`**, not a meal-age
+  clock — an extended carb expands into sub-records whose timestamps march forward, so a time-based window
+  read a 3 h eCarb as perpetually fresh and muzzled UAM for the whole meal. `uam_announced_ceiling_enabled`,
+  rate `uam_announced_absorption_rate` (default 80 g/h, fitted on 21 days of replay).
+- **CamAPS-style overshoot governor** on the SMB / high-temp path. Caps a positive `insulinReq` by the honest
+  IOB mass-balance projection (`bg − iob·ISF`) plus a deceleration gate, so post-meal correction cannot stack
+  past what on-board insulin already carries to target. A low-IOB carve-out exempts genuine low-IOB rises (a
+  dawn climb) so they still dose. `overshoot_governor_enabled`.
+- **Asymmetric trend smoothing** for the jittery 1-minute Libre 3+ stream. Below 8 mmol/L, `delta/short/long`
+  become `min(raw, least-squares slope)` — `min()` can only *lower* the forecast (more withholding), never
+  raise it, so total insulin stays ≤ baseline while noise-driven phantom SMBs below target are removed.
+  `ApsAutoIsfTrendSmoothing`.
+- **Overnight SMB-off window.** A deterministic time gate inside `determine_basal` that suppresses SMB
+  between two minutes-of-day (may wrap midnight); TBR and basal are untouched. Checked every cycle, so unlike
+  a recurring-time automation rule it cannot miss its window. Window configurable from new rows in the autoISF
+  settings screen.
+- **LGS threshold made real.** Mainline ships the Low-Glucose-Suspend-threshold override *commented out* in
+  the autoISF `determine_basal`, so the user's LGS setting silently did nothing under autoISF and the suspend
+  floor fell back to the target-derived default. The block is re-enabled (identical to the SMB plugin's), and
+  the setting's `dependency` on Dynamic ISF is removed so it is reachable even with DynISF off — the algorithm
+  reads it regardless.
+- **SMB objective gate dropped.** `isSMBModeEnabled` forced SMB off unless the SMB *objective* had been
+  started; after switching controllers that objective was never re-walked, so autoISF ran basal-only for days
+  for an operator who has run SMB on this loop for a year. The objective-progression gate is removed; SMB is
+  still gated by closed-loop (`SafetyPlugin`) and the `use_smb` preference, so the real safety checks are
+  intact.
+
+Each gate was validated **offline** first, by replaying the real `determine_basal` over logged `apsResults`
+(the shadow-replay harness), confirming it removes the specific crash-preceding SMBs without touching the
+doses that were correct.
+
+---
+
 ## Smaller changes
 
 Things that do not warrant a section but are still differences from upstream.
@@ -671,9 +748,47 @@ one stack per distinct error instead of one per record. With the mesh down, the 
 
 **Pump-driver reliability.** A BLE watchdog that unwedges stalled operations (the recurring "pump
 unreachable"), a fix for delivered boluses being discarded by an AAPS one-minute freshness gate, bolus
-under-recording corrected by decoding pump status and reconciling against pump history, and the pump's
-own 28-day session-key expiry identified and surfaced (`0x8C NO_SHARED_KEY`) rather than presenting as a
-generic connection failure.
+under-recording corrected by decoding pump status and reconciling against pump history, the pump's
+own 28-day session-key expiry identified and surfaced ahead of time (`0x8C NO_SHARED_KEY`) rather than
+presenting as a generic connection failure, and a fix for a stale reboot counter corrupting the write
+counter. On the shared command queue, an exception thrown inside one command no longer wedges the whole
+queue. The Medtrum driver got the same treatment on the ambiguous-write problem the YpsoPump work is built
+around: a bolus whose write failed ambiguously is never auto-resent, a stop the pump never acknowledged no
+longer zeroes the recorded bolus, and send-and-wait is serialised across the queue, `stopBolus` and
+activation so they cannot interleave.
+
+**No remote kill-switch.** Upstream's `SignatureVerifierPlugin` fetched a revoked-certificates list from
+GitHub once a day and refused to run the loop if this APK's signing certificate appeared on it — for a
+personally-built fork, a kill switch held by a third party, plus a daily ping announcing the device runs
+AAPS. It is removed entirely (plugin, key, test, bundled asset, DI binding).
+
+**Privacy and backup hardening.** Android cloud backup of app data is disabled — `allowBackup` had been
+sending the default shared-preferences (the Nightscout token, Google Drive tokens, the Medtrum session
+token) to Google's backup, restorable onto another phone without the treatment database; encrypted settings
+export remains the backup path. Alongside it: the cleartext allow-list is narrowed to the mesh name only, the
+Google Drive OAuth redirect binds loopback instead of every interface and stops logging the auth code, the
+exported `DataReceiver` ignores xDrip broadcasts unless xDrip is the selected source, an encrypted export
+fails rather than silently writing plaintext, and HTTP logging redacts the `Authorization` header and access
+token.
+
+**Max basal enforced independently of the active APS.** The user's max-basal cap used to be applied only
+inside the OpenAPS-SMB plugin, so while another APS was active the loop's only limits were the age hard
+limit and the pump maximum. `SafetyPlugin` now applies `max(pref, profile max daily basal)` for every APS
+and for manual temps — a second, independent lock, no change to dosing that already clamped to the pref.
+
+**Database maintenance.** Adding a Nightscout id after upload updates the row in place instead of writing a
+full history copy (which roughly doubled every synced table and re-ran IOB/COB); history copies of records
+untouched for 7 days are pruned; and a weekly `VACUUM` reclaims the file SQLite never shrinks on its own.
+
+**eCarbs-only "meal announced".** A Quick Wizard entry can now carry extended carbs with no primary carbs
+and no bolus — previously blocked by the delivery guard — so a single button keeps `mealCOB` alive over the
+absorption window without delivering any insulin, while the user boluses manually.
+
+**Ongoing notification.** The lock-screen BG notification's four rebuild triggers are merged into one
+2-second-debounced stream (each rebuild costs IOB/COB, a 3 h query and two chart bitmaps near the 1 MB
+Binder cap), it is stamped with the reading's time so the header ages and the stale strike-through actually
+appears, and the title arrow is taken from the trend calculator so the averaged 1-minute Libre 3 path no
+longer prints "??". Needs an on-device look before fully trusted.
 
 **Split bolus.** From the bolus wizard or the manual insulin dialog, deliver part of a dose now and
 schedule the remainder for later — the carbs are logged at the meal while the insulin is split. At the
